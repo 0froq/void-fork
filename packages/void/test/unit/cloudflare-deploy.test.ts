@@ -3259,6 +3259,65 @@ describe('runCloudflareDeploy — static, SPA, and SSG apps', () => {
     });
   });
 
+  it('passes deploy.cloudflare.readinessAttempts to the activation probe', async () => {
+    const root = makeProject({
+      'package.json': JSON.stringify({
+        name: 'readiness-app',
+        dependencies: { '@sveltejs/kit': '2.0.0' },
+      }),
+      'void.json': JSON.stringify({ deploy: { cloudflare: { readinessAttempts: 12 } } }),
+      'wrangler.jsonc': JSON.stringify({ account_id: 'acc123', name: 'readiness-app' }),
+    });
+    let readinessAttempts: number | undefined;
+    const { deps, exitCalls } = harness({
+      activateVersion: async (options) => {
+        readinessAttempts = options.readinessAttempts;
+        return {
+          ok: true,
+          versionId: '22222222-2222-4222-8222-222222222222',
+          previewUrl: 'https://preview.example.workers.dev',
+          previousVersionId: null,
+        };
+      },
+    });
+
+    await runCloudflareDeploy(root, { platform: 'cloudflare' }, silentCliLog, deps);
+    expect(exitCalls).toEqual([]);
+    expect(readinessAttempts).toBe(12);
+  });
+
+  it('lets --readiness-attempts override the configured value', async () => {
+    const root = makeProject({
+      'package.json': JSON.stringify({
+        name: 'readiness-app',
+        dependencies: { '@sveltejs/kit': '2.0.0' },
+      }),
+      'void.json': JSON.stringify({ deploy: { cloudflare: { readinessAttempts: 12 } } }),
+      'wrangler.jsonc': JSON.stringify({ account_id: 'acc123', name: 'readiness-app' }),
+    });
+    let readinessAttempts: number | undefined;
+    const { deps, exitCalls } = harness({
+      activateVersion: async (options) => {
+        readinessAttempts = options.readinessAttempts;
+        return {
+          ok: true,
+          versionId: '22222222-2222-4222-8222-222222222222',
+          previewUrl: 'https://preview.example.workers.dev',
+          previousVersionId: null,
+        };
+      },
+    });
+
+    await runCloudflareDeploy(
+      root,
+      { platform: 'cloudflare', readinessAttempts: 4 },
+      silentCliLog,
+      deps,
+    );
+    expect(exitCalls).toEqual([]);
+    expect(readinessAttempts).toBe(4);
+  });
+
   it('passes a short-lived Access user JWT to the guarded readiness probe', async () => {
     const root = makeProject({
       'package.json': JSON.stringify({ name: 'access-user-app' }),

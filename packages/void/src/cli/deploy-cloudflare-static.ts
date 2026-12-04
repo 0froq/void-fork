@@ -40,6 +40,7 @@ import {
   createCfActivationRunner,
   recordCloudflareActivation,
   reportCloudflareActivationFailure,
+  resolveCloudflareReadinessAttempts,
   formatCloudflareActivationError,
 } from './deploy-cloudflare-helpers.ts';
 import {
@@ -520,6 +521,7 @@ export async function runCloudflareStaticDeploy(
         workerName,
         workersDevSubdomain,
         readinessAccessOrigin,
+        readinessAttempts: resolveCloudflareReadinessAttempts(options, voidConfig),
         runWrangler,
         readExistingWorker: deps.readExistingWorker,
         existingWorker,

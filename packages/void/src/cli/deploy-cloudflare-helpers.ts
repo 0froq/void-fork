@@ -11,6 +11,7 @@ import {
 } from '@void/deploy-cloudflare';
 import { join } from 'pathslash';
 import { materializeCloudflareConfig } from '../cloudflare-config.ts';
+import type { VoidConfig } from '../config.ts';
 import { trustedCloudflareWorkerAccessHeaders } from '../shared/cf-access.ts';
 import type { CfBuildOutput } from './cf-build-output.ts';
 import {
@@ -61,7 +62,7 @@ import {
 } from './deploy-cloudflare-auth.ts';
 import { log } from './deploy-helpers.ts';
 import { deployChildEnv, resolveDeployTransport } from './deploy-transport.ts';
-import type { CloudflareDeployDeps, DeployWranglerRun } from './deploy-types.ts';
+import type { CloudflareDeployDeps, DeployWranglerRun, RunDeployOptions } from './deploy-types.ts';
 import { type CliLogger } from './log-file.ts';
 import { createSpinner, getErrorMessage } from './output.ts';
 import { resolveWorkersDevComplianceRegion, type ComplianceRegion } from './provision.ts';
@@ -331,6 +332,15 @@ export function createCfActivationRunner(options: {
  * Activation options shared by the Worker and static deploys: candidate tracking, the uploaded
  * binding check, readiness probing and trigger cleanup.
  */
+
+/** CLI flag wins over the config value; undefined keeps the deploy defaults. */
+export function resolveCloudflareReadinessAttempts(
+  options: RunDeployOptions,
+  voidConfig: VoidConfig,
+): number | undefined {
+  return options.readinessAttempts ?? voidConfig.deploy?.cloudflare?.readinessAttempts;
+}
+
 export function cloudflareCandidateActivationOptions(options: {
   root: string;
   /** Root config, read for the last published traffic state. */
@@ -345,6 +355,8 @@ export function cloudflareCandidateActivationOptions(options: {
   workersDevSubdomain: string | undefined;
   /** Validated operator origin from the deploy connection. */
   readinessAccessOrigin: string | undefined;
+  /** Readiness probe attempts from the CLI flag or `deploy.cloudflare.readinessAttempts`. */
+  readinessAttempts?: number;
   runWrangler: DeployWranglerRun;
   readExistingWorker: CloudflareDeployDeps['readExistingWorker'];
   existingWorker: ExistingCloudflareWorker | null;
@@ -426,6 +438,9 @@ export function cloudflareCandidateActivationOptions(options: {
       ? workersDevSubdomain
       : undefined,
     readinessHeadersOrigin: options.readinessAccessOrigin,
+    ...(options.readinessAttempts === undefined
+      ? {}
+      : { readinessAttempts: options.readinessAttempts }),
     ...createCloudflareEmptyTriggerPublishers({
       accountId,
       apiBaseUrl: options.apiBaseUrl,
@@ -566,6 +581,7 @@ function formatCloudflareActivationFailure(
       ? ''
       : ` Cloudflare error code: ${String(result.cloudflareErrorCode)}.`;
   const diagnostic = result.diagnostic ? `\n\n${result.diagnostic}` : '';
+  const readinessDetail = result.readinessDetail ? `\n\n${result.readinessDetail}` : '';
   switch (result.reason) {
     case 'uploader-changed':
       if (result.rollback === 'succeeded') {
@@ -662,11 +678,12 @@ function formatCloudflareActivationFailure(
       const accessHint = result.customRouteReadinessOrigin
         ? `\n\n${customRouteAccessHint(result.customRouteReadinessOrigin).join('\n')}`
         : '';
-      return `deploy: the atomic Worker deployment is live, but /__void/ready could not be verified. Inspect \`void project status\` and Worker logs immediately.${diagnostic}${accessHint}`;
+      return `deploy: the atomic Worker deployment is live, but /__void/ready could not be verified. Inspect \`void project status\` and Worker logs immediately.${diagnostic}${readinessDetail}${accessHint}`;
     }
     case 'readiness-failed':
       return [
         'deploy: the uploaded Worker Version did not pass /__void/ready.',
+        ...(result.readinessDetail ? [result.readinessDetail] : []),
         formatCloudflareReadinessRestoration(result),
       ].join('\n');
     case 'readiness-access-denied':
@@ -706,7 +723,9 @@ function formatCloudflareActivationFailure(
           'deploy: the first Worker deployment did not pass /__void/ready.',
           'Cloudflare requires this bootstrap to be non-versioned, so the new Worker is already active;',
           'inspect its logs and `void project status` before retrying.',
-        ].join('\n') + diagnostic
+        ].join('\n') +
+        diagnostic +
+        readinessDetail
       );
     case 'bootstrap-readiness-access-denied':
       if (result.customRouteReadinessOrigin) {

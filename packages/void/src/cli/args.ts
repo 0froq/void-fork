@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { CLOUDFLARE_READINESS_ATTEMPTS_MAX } from '../config.ts';
 import type { RunDeployOptions } from './deploy-types.ts';
 
 export function parseDeployArgs(
@@ -19,6 +20,7 @@ export function parseDeployArgs(
         provision: { type: 'boolean' },
         'require-email': { type: 'boolean' },
         atomic: { type: 'boolean' },
+        'readiness-attempts': { type: 'string' },
       },
       allowPositionals: true,
       strict: true,
@@ -31,6 +33,9 @@ export function parseDeployArgs(
       const optionMatch = message.match(/Option '(--[a-z-]+)/);
       if (optionMatch?.[1] === '--platform') {
         throw new Error("deploy: --platform requires a value ('cloudflare' or 'void').");
+      }
+      if (optionMatch?.[1] === '--readiness-attempts') {
+        throw new Error('deploy: --readiness-attempts requires a number.');
       }
       throw new Error('deploy: --project requires a slug.');
     }
@@ -90,6 +95,11 @@ export function parseDeployArgs(
   // (CI / non-TTY). Only the Cloudflare backend runs the email step.
   const requireEmail = parsed.values['require-email'] === true ? true : undefined;
   const atomic = parsed.values.atomic === true ? true : undefined;
+  const readinessAttemptsValue = parsed.values['readiness-attempts'];
+  const readinessAttempts =
+    typeof readinessAttemptsValue === 'string'
+      ? parseReadinessAttempts(readinessAttemptsValue)
+      : undefined;
   if (requireEmail && platform !== 'cloudflare') {
     throw new Error('deploy: --require-email requires --platform cloudflare.');
   }
@@ -117,5 +127,16 @@ export function parseDeployArgs(
     provision,
     requireEmail,
     atomic,
+    readinessAttempts,
   };
+}
+
+function parseReadinessAttempts(value: string): number {
+  const attempts = Number(value);
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > CLOUDFLARE_READINESS_ATTEMPTS_MAX) {
+    throw new Error(
+      `deploy: --readiness-attempts must be an integer between 1 and ${String(CLOUDFLARE_READINESS_ATTEMPTS_MAX)}.`,
+    );
+  }
+  return attempts;
 }

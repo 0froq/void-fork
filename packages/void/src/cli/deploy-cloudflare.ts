@@ -9,6 +9,7 @@ import {
   removeDeployPointer,
 } from './deploy-artifact-validation.ts';
 import { buildCloudflareWorker } from './deploy-cloudflare-build.ts';
+import { resolveCloudflareReadinessAttempts } from './deploy-cloudflare-helpers.ts';
 import { migrateCloudflareWorker } from './deploy-cloudflare-migrate.ts';
 import {
   prepareCloudflareDeploySource,
@@ -190,6 +191,7 @@ export async function runCloudflareDeploy(
       cliLog,
       reporter,
       atomic,
+      readinessAttempts: resolveCloudflareReadinessAttempts(options, voidConfig),
       detectedFramework,
       initialCloudflareCandidate,
       source,

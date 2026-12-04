@@ -40,6 +40,8 @@ export async function publishCloudflareWorker(input: {
   readonly cliLog: CliLogger;
   readonly reporter: CloudflareChildReporter;
   readonly atomic: boolean;
+  /** Readiness probe attempts resolved from the CLI flag and `deploy.cloudflare`. */
+  readonly readinessAttempts?: number;
   readonly detectedFramework: ReturnType<typeof detectFramework>;
   readonly initialCloudflareCandidate: CloudflareCandidateReceipt | null;
   readonly source: CloudflareDeploySource;
@@ -119,6 +121,7 @@ export async function publishCloudflareWorker(input: {
         workerName,
         workersDevSubdomain,
         readinessAccessOrigin,
+        readinessAttempts: input.readinessAttempts,
         runWrangler,
         readExistingWorker: deps.readExistingWorker,
         existingWorker,

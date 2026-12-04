@@ -157,6 +157,12 @@ export type CloudflareVersionActivation =
        * credentials because `readinessHeadersOrigin` did not name the origin.
        */
       customRouteReadinessOrigin?: string;
+      /**
+       * On a readiness failure (staged, atomic, or bootstrap), what the probe saw: how many
+       * requests it sent and the last reply. Separates a candidate that never answered from a
+       * healthy candidate whose replies came from another Worker version.
+       */
+      readinessDetail?: string;
       workersDev?: boolean;
     };
 
@@ -867,6 +873,11 @@ export type CloudflareVersionActivationOptions = {
   allowFirstDeploymentBootstrap?: boolean;
   fetch?: typeof globalThis.fetch;
   sleep?: (milliseconds: number) => Promise<void>;
+  /**
+   * Readiness probe attempts before the deploy gives up. Defaults to 6 for a staged candidate
+   * (about six seconds of backoff) and to 30 for a published version, or 150 during a first
+   * Custom Domain bootstrap.
+   */
   readinessAttempts?: number;
   /** Require readiness to report the uploaded Worker's actual version UUID. */
   requireVersionMetadata?: boolean;
@@ -1477,7 +1488,7 @@ async function activateCloudflareVersionWithSecretsFile(
         options.requireVersionMetadata ? versionId : undefined,
       );
     options.onProgress?.('Waiting for the Worker to become ready...');
-    let ready = await probe(readinessUrl);
+    let probeOutcome = await probe(readinessUrl);
 
     // Account-wide Access default-deny commonly blocks Wrangler's generated preview alias even
     // when the stable `<worker>.<account>.workers.dev` destination has an application admitting the
@@ -1487,7 +1498,7 @@ async function activateCloudflareVersionWithSecretsFile(
     // whose traffic can remain untouched while the new version is staged; a truly empty first
     // deployment has no safe zero-percent fallback.
     if (
-      ready === 'access-denied' &&
+      probeOutcome.result === 'access-denied' &&
       !stagedVersionOverride &&
       previous.versionId !== null &&
       !options.requirePreviewForReadiness
@@ -1512,16 +1523,20 @@ async function activateCloudflareVersionWithSecretsFile(
         authenticatedWorkersDevSubdomain = extractWorkersDevSubdomain(stableReadinessUrl);
         readinessUsesCustomRoute = !desiredTriggerConfig.workers_dev;
         stagedVersionOverride = true;
-        ready = await probe(readinessUrl);
+        probeOutcome = await probe(readinessUrl);
       }
     }
-    if (ready !== 'ready') {
+    if (probeOutcome.result !== 'ready') {
       return {
         ok: false,
-        reason: ready === 'access-denied' ? 'readiness-access-denied' : 'readiness-failed',
+        reason:
+          probeOutcome.result === 'access-denied' ? 'readiness-access-denied' : 'readiness-failed',
         versionId,
         previousVersionId: previous.versionId,
-        ...(ready === 'access-denied' && withholdsCustomRouteHeaders(readinessUrl)
+        ...(probeOutcome.result === 'failed'
+          ? { readinessDetail: readinessProbeDetail(probeOutcome) }
+          : {}),
+        ...(probeOutcome.result === 'access-denied' && withholdsCustomRouteHeaders(readinessUrl)
           ? customRouteReadinessOriginField(readinessUrl)
           : {}),
         ...(stagedVersionOverride
@@ -2428,7 +2443,7 @@ async function bootstrapFirstDeployment(
   const withholdsCustomRouteHeaders =
     !previewSubdomain && !isTrustedReadinessOrigin(previewUrl, trustedReadinessOrigin);
   options.onProgress?.('Waiting for the Worker to become ready...');
-  const ready = await probeReadiness(
+  const probeOutcome = await probeReadiness(
     `${previewUrl.replace(/\/$/, '')}/__void/ready`,
     options.workerName,
     withholdsCustomRouteHeaders ? undefined : options.readinessHeaders,
@@ -2444,11 +2459,11 @@ async function bootstrapFirstDeployment(
     readinessTimeoutMs,
     options.requireVersionMetadata ? versionId : undefined,
   );
-  if (ready !== 'ready') {
+  if (probeOutcome.result !== 'ready') {
     return {
       ok: false,
       reason:
-        ready === 'access-denied'
+        probeOutcome.result === 'access-denied'
           ? atomic
             ? 'atomic-readiness-access-denied'
             : 'bootstrap-readiness-access-denied'
@@ -2458,10 +2473,13 @@ async function bootstrapFirstDeployment(
       versionId,
       previousVersionId,
       rollback: 'unavailable',
-      ...(ready === 'access-denied' && withholdsCustomRouteHeaders
+      ...(probeOutcome.result === 'failed'
+        ? { readinessDetail: readinessProbeDetail(probeOutcome) }
+        : {}),
+      ...(probeOutcome.result === 'access-denied' && withholdsCustomRouteHeaders
         ? customRouteReadinessOriginField(previewUrl)
         : {}),
-      ...(ready === 'failed' && usesCustomDomain
+      ...(probeOutcome.result === 'failed' && usesCustomDomain
         ? {
             diagnostic:
               'The Custom Domain may still be propagating DNS or its TLS certificate. Check the configured domain in Cloudflare, then retry `void deploy --platform cloudflare` once its /__void/ready endpoint is reachable.',
@@ -2731,6 +2749,28 @@ async function verifyReadinessStagingOwner(
   return null;
 }
 
+/** The last HTTP reply a readiness probe received, kept for the failure message. */
+type ReadinessProbeReply = {
+  status: number;
+  ready: boolean | undefined;
+  versionId: string | undefined;
+};
+
+type ReadinessProbeOutcome = {
+  result: 'ready' | 'failed' | 'access-denied';
+  /** Requests actually sent. Zero when the probe withheld its credentials and never ran. */
+  attempts: number;
+  /** Separates a slow candidate from a healthy one whose replies came from another version. */
+  lastReply: ReadinessProbeReply | undefined;
+  /** The version the caller required, when it pinned one. */
+  expectedVersionId: string | undefined;
+};
+
+/** Accept only an identifier-shaped version id, so a reply body cannot inject terminal output. */
+function readinessReplyVersionId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value : undefined;
+}
+
 async function probeReadiness(
   url: string,
   workerName: string,
@@ -2743,7 +2783,9 @@ async function probeReadiness(
   attempts: number,
   timeoutMs = Number.POSITIVE_INFINITY,
   expectedVersionId?: string,
-): Promise<'ready' | 'failed' | 'access-denied'> {
+): Promise<ReadinessProbeOutcome> {
+  let lastReply: ReadinessProbeReply | undefined;
+  let sent = 0;
   const headers = guardedReadinessHeaders(
     url,
     workerName,
@@ -2752,7 +2794,7 @@ async function probeReadiness(
     trustedReadinessOrigin,
   );
   if (headers === null) {
-    return 'failed';
+    return { result: 'failed', attempts: 0, lastReply: undefined, expectedVersionId };
   }
   const deadline = Date.now() + timeoutMs;
   for (let attempt = 0; attempt < Math.max(1, attempts); attempt++) {
@@ -2762,6 +2804,7 @@ async function probeReadiness(
     }
     let response: Response | undefined;
     try {
+      sent++;
       response = await fetcher(url, {
         headers: {
           'user-agent': 'void-deploy-readiness/1',
@@ -2775,16 +2818,22 @@ async function probeReadiness(
         redirect: 'manual',
         signal: AbortSignal.timeout(Math.max(1, Math.min(10_000, remaining))),
       });
+      lastReply = { status: response.status, ready: undefined, versionId: undefined };
       if (response.ok) {
         const body = (await response.json()) as { ready?: unknown; versionId?: unknown };
+        lastReply = {
+          status: response.status,
+          ready: typeof body.ready === 'boolean' ? body.ready : undefined,
+          versionId: readinessReplyVersionId(body.versionId),
+        };
         if (
           body.ready === true &&
           (expectedVersionId === undefined || body.versionId === expectedVersionId)
         ) {
-          return 'ready';
+          return { result: 'ready', attempts: sent, lastReply, expectedVersionId };
         }
       } else if (await isCloudflareAccessDenial(response)) {
-        return 'access-denied';
+        return { result: 'access-denied', attempts: sent, lastReply, expectedVersionId };
       }
     } catch {
       // Preview propagation is eventually consistent; retry below.
@@ -2800,7 +2849,28 @@ async function probeReadiness(
       }
     }
   }
-  return 'failed';
+  return { result: 'failed', attempts: sent, lastReply, expectedVersionId };
+}
+
+/** Explain a readiness failure: how many probes ran and what the last reply said. */
+function readinessProbeDetail(outcome: ReadinessProbeOutcome): string {
+  if (outcome.attempts === 0) {
+    return 'Void sent no readiness probe because the hostname cannot be this Worker, so Access credentials were withheld.';
+  }
+  const sent = `${String(outcome.attempts)} ${outcome.attempts === 1 ? 'probe' : 'probes'}`;
+  const reply = outcome.lastReply;
+  if (!reply) {
+    return `Void sent ${sent} and received no reply.`;
+  }
+  const received = [
+    `HTTP ${String(reply.status)}`,
+    ...(reply.ready === undefined ? [] : [`ready=${String(reply.ready)}`]),
+    ...(reply.versionId === undefined ? [] : [`versionId=${reply.versionId}`]),
+  ].join(', ');
+  if (outcome.expectedVersionId !== undefined && reply.versionId !== outcome.expectedVersionId) {
+    return `Void sent ${sent}. Last reply: ${received}. The reply did not name candidate version ${outcome.expectedVersionId}, so Cloudflare was still routing probes to another Worker version.`;
+  }
+  return `Void sent ${sent}. Last reply: ${received}.`;
 }
 
 /**

@@ -12,6 +12,7 @@ void deploy [--project <name>] [--dir <path>] [--spa] [--skip-build] [--skip-mig
 void deploy [--platform <cloudflare|void>] [--require-email]
 void deploy --platform cloudflare --atomic
 void deploy --platform cloudflare --provision
+void deploy --platform cloudflare --readiness-attempts <n>
 ```
 
 Auto-detects your project type and chooses the right pipeline. See [Supported App Types](../../guide/app-types.md) and [Deployment](../../guide/deployment.md) for details.
@@ -39,9 +40,12 @@ For Drizzle projects, deploy performs a read-only schema drift check. If a new m
 | `--require-email`               | Fail when email cannot be set up instead of deploying without it; requires `--platform cloudflare`               |
 | `--provision`                   | Run resource provisioning again even when every resource exists; requires `--platform cloudflare`                |
 | `--atomic`                      | Publish an existing Durable Object Worker directly; readiness is checked after traffic changes                   |
+| `--readiness-attempts <n>`      | Readiness checks before a Cloudflare deploy gives up (default 6 staged, 30 published)                            |
 | `--debug`                       | Mirror the structured deploy log to stderr (also written to `~/.void/logs/`)                                     |
 
 `--atomic` applies to one deployment. For an existing Durable Object Worker that consistently cannot stage, set `deploy: { cloudflare: { mode: 'atomic' } }` in `void.config.ts` so plain `void deploy` uses atomic publication. The default is `staged`.
+
+Void checks `/__void/ready` six times for a staged version, and 30 times for a version it already published. Each check waits up to two seconds, so a staged check gives up after about six seconds. Raise the count with `--readiness-attempts <n>` or `deploy: { cloudflare: { readinessAttempts: n } }` when a Worker starts slowly or a Custom Domain takes longer to route the new version. Both accept 1 to 300.
 
 Use `--skip-migrations` when you run migrations separately or share a database with a preview. The code must work with the database's current schema. The next deploy without this flag applies pending migrations.
 

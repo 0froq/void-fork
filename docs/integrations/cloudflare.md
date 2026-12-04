@@ -179,6 +179,8 @@ Void checks an uploaded version before sending it traffic. If the Worker has no 
 
 If readiness or trigger updates fail, Void restores the previous deployment. If trigger updates fail and the previous triggers can't be restored, such as after another tool's deployment or from an empty draft, the new version stays live. The error names the version serving traffic.
 
+A staged check runs six times, about six seconds in total, and a published version is checked 30 times. Raise that with `void deploy --readiness-attempts <n>` or `deploy: { cloudflare: { readinessAttempts: n } }` when a Worker starts slowly or Cloudflare answers the check from the previous version. A failed check reports how many probes ran and the last reply, including its version id.
+
 Finish or cancel gradual rollouts in Cloudflare before deploying through Void.
 
 For an existing Durable Object Worker that Cloudflare cannot stage, review the changes and use:

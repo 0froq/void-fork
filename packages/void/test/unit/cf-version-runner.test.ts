@@ -3349,3 +3349,31 @@ describe('settings credential before activation', () => {
     }
   });
 });
+
+describe('activation failure messages', () => {
+  const detail =
+    'Void sent 6 probes. Last reply: HTTP 200, ready=true, versionId=11111111-1111-4111-8111-111111111111. The reply did not name candidate version 22222222-2222-4222-8222-222222222222, so Cloudflare was still routing probes to another Worker version.';
+
+  serialIt.each([
+    {
+      label: 'staged',
+      reason: 'readiness-failed' as const,
+      rollback: 'succeeded' as const,
+    },
+    {
+      label: 'atomic',
+      reason: 'atomic-readiness-failed' as const,
+      rollback: 'unavailable' as const,
+    },
+  ])('reports which Worker version answered a $label readiness probe', ({ reason, rollback }) => {
+    const message = formatCloudflareActivationError({
+      ok: false,
+      reason,
+      rollback,
+      versionId: '22222222-2222-4222-8222-222222222222',
+      previousVersionId: '11111111-1111-4111-8111-111111111111',
+      readinessDetail: detail,
+    });
+    expect(message).toContain(detail);
+  });
+});

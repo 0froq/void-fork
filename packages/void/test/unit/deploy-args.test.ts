@@ -5,6 +5,25 @@ describe('parseDeployArgs', () => {
   it('parses explicit atomic Cloudflare deployment', () => {
     expect(parseDeployArgs(['--platform', 'cloudflare', '--atomic']).atomic).toBe(true);
   });
+  it('parses --readiness-attempts', () => {
+    expect(
+      parseDeployArgs(['--platform', 'cloudflare', '--readiness-attempts', '12']).readinessAttempts,
+    ).toBe(12);
+  });
+  it.each(['0', '-1', '1.5', 'many', '301'])('rejects --readiness-attempts %s', (value) => {
+    expect(() => parseDeployArgs([`--readiness-attempts=${value}`])).toThrow(
+      'deploy: --readiness-attempts must be an integer between 1 and 300.',
+    );
+  });
+  it('requires a value for --readiness-attempts', () => {
+    expect(() => parseDeployArgs(['--readiness-attempts'])).toThrow(
+      'deploy: --readiness-attempts requires a number.',
+    );
+    // `-1` parses as an option, so the error names the missing value.
+    expect(() => parseDeployArgs(['--readiness-attempts', '-1'])).toThrow(
+      'deploy: --readiness-attempts requires a number.',
+    );
+  });
   it('parses --project slug', () => {
     expect(parseDeployArgs(['--project', 'my-app'])).toEqual({
       projectSlug: 'my-app',

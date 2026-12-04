@@ -226,6 +226,31 @@ describe('readConfig', () => {
     cleanup();
   });
 
+  it('accepts a Cloudflare readiness attempt count', () => {
+    setup(JSON.stringify({ deploy: { cloudflare: { readinessAttempts: 12 } } }));
+    expect(readConfig(tmpDir).deploy?.cloudflare?.readinessAttempts).toBe(12);
+    cleanup();
+  });
+
+  it.each([0, -1, 1.5, '6', null, true, 301])(
+    'rejects an invalid readiness attempt count: %j',
+    (attempts) => {
+      setup(JSON.stringify({ deploy: { cloudflare: { readinessAttempts: attempts } } }));
+      expect(() => readConfig(tmpDir)).toThrow(
+        '"deploy.cloudflare.readinessAttempts" in void.json must be an integer between 1 and 300',
+      );
+      cleanup();
+    },
+  );
+
+  it('rejects an unknown deploy.cloudflare key', () => {
+    setup(JSON.stringify({ deploy: { cloudflare: { readinessAttempt: 6 } } }));
+    expect(() => readConfig(tmpDir)).toThrow(
+      "Unknown key 'deploy.cloudflare.readinessAttempt' in void.json. Valid: mode, readinessAttempts.",
+    );
+    cleanup();
+  });
+
   it.each([true, false])('accepts routing.isr: %s', (isr) => {
     setup(JSON.stringify({ routing: { isr } }));
     expect(readConfig(tmpDir).routing?.isr).toBe(isr);

@@ -380,6 +380,17 @@ deploy: { cloudflare: { mode: 'atomic' } },
 
 This choice applies to subsequent `void deploy` runs. Atomic deployment sends traffic to the new Worker before Void checks readiness; a Durable Object class migration cannot be rolled back across its migration boundary. Use `--atomic` for a single deployment instead. `deploy` is a Void setting and is not passed to Cloudflare's Worker config.
 
+### `deploy.cloudflare.readinessAttempts`
+
+The number of readiness checks Void makes before it abandons a direct Cloudflare deploy. A staged version defaults to 6 checks (about six seconds) and a published version defaults to 30. Raise it when a Worker starts slowly or when Cloudflare keeps answering the check from the previous version:
+
+```ts
+// Inside defineConfig({ ... })
+deploy: { cloudflare: { readinessAttempts: 20 } },
+```
+
+Accepts an integer from 1 to 300. `void deploy --readiness-attempts <n>` overrides it for one deployment. A staged version receives no production traffic while Void waits, so a higher count only makes a failing deploy take longer.
+
 ### `routing`
 
 Routing and edge configuration for headers, redirects, rewrites, and caching.

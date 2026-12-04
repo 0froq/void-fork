@@ -191,6 +191,11 @@ const HELP_TREE: HelpTree = {
           'Publish a Durable Object Worker without pre-traffic staging (Cloudflare only)',
       },
       {
+        command: '--readiness-attempts <n>',
+        description:
+          'Readiness checks before a Cloudflare deploy gives up (default 6 staged, 30 published)',
+      },
+      {
         command: '--debug',
         description: 'Mirror the deploy log to stderr (always written to ~/.void/logs)',
       },

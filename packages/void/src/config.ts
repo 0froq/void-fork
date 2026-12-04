@@ -119,9 +119,19 @@ export type EmailConfig = {
   from?: string;
 };
 
+/** Highest `deploy.cloudflare.readinessAttempts` Void accepts: about ten minutes of backoff. */
+export const CLOUDFLARE_READINESS_ATTEMPTS_MAX = 300;
+
 /** Deployment choices owned by Void rather than passed to the Worker config. */
 export type DeployConfig = {
-  cloudflare?: { mode?: 'staged' | 'atomic' };
+  cloudflare?: {
+    mode?: 'staged' | 'atomic';
+    /**
+     * Readiness checks before a deploy gives up. A staged candidate waits about two seconds
+     * between probes once the backoff tops out, so the count also sets the time window.
+     */
+    readinessAttempts?: number;
+  };
 };
 
 /** Cloudflare Worker configuration passed through to the native deploy artifact. */
@@ -951,9 +961,9 @@ function validateConfigObject(obj: unknown): VoidConfig {
       }
       const cloudflareDeploy = deploy.cloudflare;
       for (const key of Object.keys(cloudflareDeploy)) {
-        if (key !== 'mode') {
+        if (key !== 'mode' && key !== 'readinessAttempts') {
           throw new Error(
-            `config: Unknown key 'deploy.cloudflare.${key}' in ${CONFIG_FILE}. Valid: mode.`,
+            `config: Unknown key 'deploy.cloudflare.${key}' in ${CONFIG_FILE}. Valid: mode, readinessAttempts.`,
           );
         }
       }
@@ -964,6 +974,18 @@ function validateConfigObject(obj: unknown): VoidConfig {
       ) {
         throw new Error(
           `config: "deploy.cloudflare.mode" in ${CONFIG_FILE} must be "staged" or "atomic".`,
+        );
+      }
+      const readinessAttempts = cloudflareDeploy.readinessAttempts;
+      if (
+        readinessAttempts !== undefined &&
+        (typeof readinessAttempts !== 'number' ||
+          !Number.isInteger(readinessAttempts) ||
+          readinessAttempts < 1 ||
+          readinessAttempts > CLOUDFLARE_READINESS_ATTEMPTS_MAX)
+      ) {
+        throw new Error(
+          `config: "deploy.cloudflare.readinessAttempts" in ${CONFIG_FILE} must be an integer between 1 and ${String(CLOUDFLARE_READINESS_ATTEMPTS_MAX)}.`,
         );
       }
     }

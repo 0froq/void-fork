@@ -2819,6 +2819,9 @@ describe('Cloudflare version activation', () => {
       versionId: NEXT,
       rollback: 'not-needed',
     });
+    expect(result.ok === false && result.readinessDetail).toBe(
+      'Void sent 2 probes. Last reply: HTTP 503.',
+    );
     expect(uploadedSecrets).toEqual({ API_TOKEN: 'next-secret' });
     expect(runWrangler.mock.calls.flatMap(([args]) => args)).not.toContain('next-secret');
     expect(secretsPath && existsSync(secretsPath)).toBe(false);
@@ -3913,6 +3916,25 @@ describe('Cloudflare version activation', () => {
       expect(deployments.at(-1)?.[0]).toContain(`${CURRENT}@100`);
     },
   );
+
+  it('reports the readiness reply that came from another Worker version', async () => {
+    const runWrangler = runner({ upload: ok(`Worker Version ID: ${NEXT}`) });
+    const result = await activateCloudflareVersion({
+      runWrangler,
+      verifyUploader: () => true,
+      workerName: 'private-app',
+      requireVersionMetadata: true,
+      readinessAttempts: 2,
+      message: encodeCloudflareVersionMessage([], customDomainTriggers('app.example.com')),
+      fetch: async () => Response.json({ ready: true, versionId: CURRENT }),
+      sleep: async () => {},
+    });
+
+    expect(result).toMatchObject({ ok: false, reason: 'readiness-failed' });
+    expect(result.ok === false && result.readinessDetail).toBe(
+      `Void sent 2 probes. Last reply: HTTP 200, ready=true, versionId=${CURRENT}. The reply did not name candidate version ${NEXT}, so Cloudflare was still routing probes to another Worker version.`,
+    );
+  });
 
   it('waits for the actual candidate on a private custom route and ignores disabled previews', async () => {
     const runWrangler = runner();

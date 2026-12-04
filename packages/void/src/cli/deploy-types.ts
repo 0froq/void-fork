@@ -50,6 +50,11 @@ export type RunDeployOptions = {
   /** Publish an existing Durable Object Worker atomically after explicit operator choice. */
   atomic?: boolean;
   /**
+   * Readiness checks before `--platform cloudflare` gives up. Overrides
+   * `deploy.cloudflare.readinessAttempts`.
+   */
+  readinessAttempts?: number;
+  /**
    * `CF_ACCESS_READINESS_ORIGIN` as recorded before project code ran (`null` when unset).
    * `--platform cloudflare` only.
    */
