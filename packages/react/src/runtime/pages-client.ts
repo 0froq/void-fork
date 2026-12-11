@@ -103,6 +103,8 @@ type AppState = {
   rollbackResource: ReactPageResource | null;
   navigation: NavigationState;
   routeUrl: string;
+  /** The URL a hash or shallow visit wrote, while the address bar holds it for this page. */
+  clientOnlyUrl: string | null;
   pendingId: number | null;
 };
 
@@ -251,10 +253,9 @@ function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'begin':
       return {
-        resource: state.resource,
+        ...state,
         rollbackResource: state.rollbackResource || state.resource,
         pendingId: action.resource.id,
-        routeUrl: state.routeUrl,
         navigation: action.navigation,
       };
     case 'reveal':
@@ -264,6 +265,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         resource: action.resource,
+        clientOnlyUrl: null,
       };
     case 'finish':
       if (state.pendingId !== action.resource.id) {
@@ -274,6 +276,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
         rollbackResource: null,
         pendingId: null,
         routeUrl: action.location,
+        clientOnlyUrl: action.resource.immediate ? (action.resource.clientOnlyUrl ?? null) : null,
         navigation: idleNavigationState(),
       };
     case 'fail':
@@ -286,6 +289,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
         rollbackResource: null,
         pendingId: null,
         routeUrl: action.location,
+        clientOnlyUrl: null,
         navigation: idleNavigationState(),
       };
     case 'abandon':
@@ -297,6 +301,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
         rollbackResource: null,
         pendingId: null,
         routeUrl: action.location,
+        clientOnlyUrl: null,
         navigation: idleNavigationState(),
       };
   }
@@ -346,11 +351,14 @@ function createRouter(engine: PageNavigationEngine<ReactComponent>): VoidRouter 
 // Memoized so a navigation state update re-renders only the components that read it.
 const RouteResource = React.memo(function RouteResource({
   resource,
+  clientOnlyUrl,
   onCommit,
   config,
   onFailure,
 }: {
   resource: ReactPageResource;
+  /** The URL a hash or shallow visit wrote, while the address bar holds it for this page. */
+  clientOnlyUrl: string | null;
   onCommit: (resource: ReactPageResource, result: ReactNavigationResult) => void;
   config: ReactPagesConfig;
   onFailure: (url: string) => void;
@@ -375,6 +383,11 @@ const RouteResource = React.memo(function RouteResource({
     return createRouterFacade(
       outerRouter,
       () => {
+        // The page on screen owns the URL a hash or shallow visit wrote, so the page-level
+        // router reports the address bar, as the outer router does.
+        if (clientOnlyUrl) {
+          return clientOnlyUrl;
+        }
         const outerUrl = outerRouter.url;
         const outerPath = outerUrl.pathname + outerUrl.search;
         if (outerPath === pageUrl) {
@@ -393,7 +406,15 @@ const RouteResource = React.memo(function RouteResource({
       () => routeParams,
       () => routeQuery,
     );
-  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery]);
+  }, [
+    outerRouter,
+    pageDataUrl,
+    resource.fetchUrl,
+    resource.hash,
+    routeParams,
+    routeQuery,
+    clientOnlyUrl,
+  ]);
 
   // Hooks above run on every render, so a resource with no result keeps the hook count.
   if (!result || !pageData) {
@@ -527,6 +548,7 @@ function App({
     rollbackResource: null,
     pendingId: null,
     routeUrl: currentUrl(),
+    clientOnlyUrl: null,
     navigation: idleNavigationState(),
   });
   const [isTransitionPending, startTransition] = useTransition();
@@ -828,6 +850,7 @@ function App({
           },
           React.createElement(RouteResource, {
             resource: state.resource,
+            clientOnlyUrl: state.clientOnlyUrl,
             onCommit: finishNavigation,
             config,
             onFailure: onRouteFailure,
